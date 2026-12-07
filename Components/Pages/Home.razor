@@ -1,0 +1,295 @@
+@page "/"
+@rendermode InteractiveServer
+@using WalterJobs
+@inject JobSources Sources
+@inject JobStore Store
+@inject IConfiguration Settings
+
+<PageTitle>Walter Jobs · C# & .NET</PageTitle>
+
+<div class="workspace">
+    <aside class="sidebar">
+        <a class="brand" href="/"><span class="logo">W</span><span>Walter<span class="accent">.</span><small>JOBS WORKSPACE</small></span></a>
+        <nav aria-label="Workspace">
+            <button class="@(view == "Discover" ? "nav current" : "nav")" @onclick='() => ChangeView("Discover")'><span aria-hidden="true">⌕</span> Discover</button>
+            <button class="@(view == "Saved" ? "nav current" : "nav")" @onclick='() => ChangeView("Saved")'><span aria-hidden="true">◇</span> Saved jobs <b>@saved.Count</b></button>
+            <button class="@(view == "Applied" ? "nav current" : "nav")" @onclick='() => ChangeView("Applied")'><span aria-hidden="true">✓</span> Applied <b>@saved.Values.Count(x => x.AppliedAt is not null)</b></button>
+        </nav>
+
+        <div class="sources">
+            <h2>Sources</h2>
+            <a href="https://projectmatch.io/contracts/csharp-dotnet-developer" target="_blank" rel="noopener noreferrer">ProjectMatch</a>
+            <a href="https://devsanywhere.com/remote-net-jobs/" target="_blank" rel="noopener noreferrer">DevsAnywhere</a>
+            <a href="https://www.upwork.com/freelance-jobs/c-sharp/" target="_blank" rel="noopener noreferrer">Upwork</a>
+            <a href="https://www.freelancermap.de/projekte/c-sharp.html" target="_blank" rel="noopener noreferrer">freelancermap</a>
+            <a href="https://www.gulp.de/gulp2/g/projekte/agentur/C01375852" target="_blank" rel="noopener noreferrer">GULP</a>
+        </div>
+        <a class="export" href="/export/jobs.json" download>↓ &nbsp; Export all saved JSON</a>
+    </aside>
+
+    <main>
+        <header class="topbar"><span>Workspace <span class="separator">/</span> @view</span><span class="storage"><i></i> Local JSON storage</span></header>
+        <div class="content">
+            <div class="heading">
+                <div><h1>@(view == "Discover" ? "Find your next role." : view == "Saved" ? "Saved jobs" : "Applications")</h1>
+                    <p>@(view == "Discover" ? "C# and .NET gigs, freelance contracts, and remote roles." : view == "Saved" ? "Your shortlist, stored as individual JSON files." : "Track roles you’ve applied for on the original job boards.")</p></div>
+                <div class="actions">
+                    <button class="button" disabled="@busy" @onclick="OpenImport">+ Add listing</button>
+                    @if (view == "Discover")
+                    {
+                        <button class="button primary" disabled="@busy" @onclick="Refresh">@(busy ? "Working…" : "↻  Fetch jobs")</button>
+                    }
+                </div>
+            </div>
+
+            @if (notice is not null) { <p class="notice" role="status">@notice</p> }
+            @if (view == "Discover" && boards.Length > 0)
+            {
+                <details class="source-report"><summary>Source results</summary>
+                    @foreach (var board in boards)
+                    {
+                        <p><strong>@board.Board</strong> · @board.Jobs.Count found @board.Message</p>
+                    }
+                </details>
+            }
+
+            @if (editing)
+            {
+                <section class="panel form-panel" aria-label="Add listing">
+                    <h2>Add a listing</h2>
+                    <label>Original listing URL<input type="url" @bind="url" @bind:event="oninput" placeholder="https://…" /></label>
+                    <div class="actions"><button class="button" disabled="@busy" @onclick="Import">Fetch listing details</button></div>
+                    <div class="form-grid">
+                        <label>Job title<input @bind="title" @bind:event="oninput" /></label>
+                        <label>Source<input @bind="source" @bind:event="oninput" placeholder="e.g. GULP" /></label>
+                        <label>Company<input @bind="company" @bind:event="oninput" /></label>
+                        <label>Location<input @bind="location" @bind:event="oninput" /></label>
+                        <label>Contract type<input @bind="type" @bind:event="oninput" /></label>
+                        <label>Rate or budget<input @bind="rate" @bind:event="oninput" /></label>
+                    </div>
+                    <label>Description<textarea rows="5" @bind="description" @bind:event="oninput"></textarea></label>
+                    <div class="actions"><button class="button primary" @onclick="SaveForm" disabled="@busy">Save to JSON</button>
+                        <button class="button" @onclick="() => editing = false" disabled="@busy">Cancel</button></div>
+                </section>
+            }
+
+            <div class="toolbar">
+                <label class="search"><span aria-hidden="true">⌕</span><input aria-label="Search listings" placeholder="Search title, skill, company or location" @bind="search" @bind:event="oninput" /></label>
+                <select aria-label="Filter by source" @bind="sourceFilter">
+                    <option value="">All sources</option>
+                    @foreach (var item in Current.Select(x => x.Source).Distinct(StringComparer.OrdinalIgnoreCase).Order())
+                    {
+                        <option value="@item">@item</option>
+                    }
+                </select>
+            </div>
+
+            @{ var visible = Filtered.ToArray(); }
+            <div class="results">
+                <div class="result-count">@visible.Length @(visible.Length == 1 ? "listing" : "listings")</div>
+                @if (view == "Discover" && visible.Any(job => !saved.ContainsKey(job.Id)))
+                {
+                    <button class="button" disabled="@busy" @onclick="() => SaveResults(visible)">Save filtered results</button>
+                }
+            </div>
+            @if (visible.Length == 0)
+            {
+                <section class="empty">
+                    <div class="empty-icon" aria-hidden="true">@(view == "Applied" ? "✓" : view == "Saved" ? "◇" : "⌕")</div>
+                    <h2>@(view == "Discover" && discovered.Count == 0 ? "Start with a job search" : "No matching listings")</h2>
+                    <p>@(view == "Discover" ? "Fetch from the connected boards or add a listing by URL." : "Listings appear here as you save jobs and track applications.")</p>
+                    @if (view == "Discover" && discovered.Count == 0)
+                    {
+                        <button class="button primary" disabled="@busy" @onclick="Refresh">Fetch jobs</button>
+                    }
+                </section>
+            }
+            else
+            {
+                <div class="jobs">
+                    @foreach (var candidate in visible)
+                    {
+                        var entry = saved.GetValueOrDefault(candidate.Id);
+                        var job = entry?.Job ?? candidate;
+                        <article class="panel job" @key="job.Id">
+                            <div class="job-top"><span class="tag">@job.Source</span>
+                                @if (entry?.AppliedAt is not null) { <span class="tag applied">Applied</span> }
+                                else if (entry is not null) { <span class="tag applied">Saved</span> }
+                                @if (job.Posted is not null) { <span class="posted">@job.Posted</span> }
+                            </div>
+                            <h2>@job.Title</h2>
+                            <p class="metadata">@string.Join(" · ", new[] { job.Company, job.Location, job.Type, job.WorkMode, job.Rate }.Where(x => !string.IsNullOrWhiteSpace(x)))</p>
+                            @if (job.Skills.Length > 0)
+                            {
+                                <div class="skills">@foreach (var skill in job.Skills) { <span>@skill</span> }</div>
+                            }
+                            @if (!string.IsNullOrWhiteSpace(job.Description))
+                            {
+                                <details><summary>Description</summary><p class="description">@job.Description</p></details>
+                            }
+                            <div class="actions job-actions">
+                                <a class="button primary" href="@job.Url" target="_blank" rel="noopener noreferrer">Open application page</a>
+                                @if (entry is null)
+                                {
+                                    <button class="button" disabled="@busy" @onclick="() => Save(job)">Save JSON</button>
+                                }
+                                else
+                                {
+                                    <button class="button" disabled="@busy" @onclick="() => Save(job, entry.AppliedAt is null)">@(entry.AppliedAt is null ? "Mark applied" : "Undo applied")</button>
+                                    <a class="button" href="@($"/export/{job.Id}.json")" download>Download JSON</a>
+                                }
+                                @if (job.Description is null && job.Source != "Upwork")
+                                {
+                                    <button class="button" disabled="@busy" @onclick="() => LoadDetails(job)">Fetch details</button>
+                                }
+                            </div>
+                        </article>
+                    }
+                </div>
+            }
+        </div>
+    </main>
+</div>
+
+@code {
+    private readonly Dictionary<string, SavedJob> saved = new();
+    private readonly Dictionary<string, Job> discovered = new();
+    private BoardResult[] boards = [];
+    private string view = "Discover", sourceFilter = "", search = "";
+    private bool busy, editing;
+    private string? notice;
+    private string url = "", title = "", source = "", company = "", location = "", type = "", rate = "", description = "";
+    private Job? imported;
+
+    private IEnumerable<Job> Current => view switch
+    {
+        "Saved" => saved.Values.Select(x => x.Job),
+        "Applied" => saved.Values.Where(x => x.AppliedAt is not null).Select(x => x.Job),
+        _ => discovered.Values
+    };
+
+    private IEnumerable<Job> Filtered => Current.Where(job =>
+        (sourceFilter.Length == 0 || job.Source.Equals(sourceFilter, StringComparison.OrdinalIgnoreCase))
+        && string.Join(" ", new[] { job.Title, job.Company, job.Location, job.Type, job.Description }
+            .Concat(job.Skills)).Contains(search.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            foreach (var item in await Store.ReadAll()) saved[item.Job.Id] = item;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            notice = "Could not read the saved JSON files. Check the data folder.";
+        }
+    }
+
+    private void ChangeView(string next)
+    {
+        view = next;
+        sourceFilter = search = "";
+        editing = false;
+    }
+
+    private async Task Refresh() => await Run(async () =>
+    {
+        boards = await Sources.Refresh();
+        foreach (var job in boards.SelectMany(x => x.Jobs))
+            if (!discovered.TryGetValue(job.Id, out var previous) || previous.Description is null)
+                discovered[job.Id] = job;
+        notice = $"{boards.SelectMany(x => x.Jobs).Select(x => x.Id).Distinct().Count()} listings fetched.";
+        if (boards.Any(x => x.Message is not null)) notice += " See Source results for availability and errors.";
+    });
+
+    private void OpenImport()
+    {
+        imported = null;
+        url = title = source = company = location = type = rate = description = "";
+        editing = true;
+        notice = null;
+    }
+
+    private async Task Import() => await Run(async () =>
+    {
+        imported = await Sources.Import(url.Trim());
+        url = imported.Url;
+        title = imported.Title;
+        source = imported.Source;
+        company = imported.Company ?? "";
+        location = imported.Location ?? "";
+        type = imported.Type ?? "";
+        rate = imported.Rate ?? "";
+        description = imported.Description ?? "";
+        notice = "Review the imported fields and save the listing.";
+    });
+
+    private async Task SaveForm()
+    {
+        if (!JobSources.IsWebUrl(url.Trim()) || string.IsNullOrWhiteSpace(title))
+        {
+            notice = "Enter a job title and an HTTPS listing URL.";
+            return;
+        }
+        var uri = new UriBuilder(url.Trim()) { Fragment = "" }.Uri;
+        var job = (imported?.Url == uri.AbsoluteUri ? imported : new Job("", "", uri.AbsoluteUri)) with
+        {
+            Title = title.Trim(),
+            Source = Optional(source) ?? uri.Host,
+            Company = Optional(company), Location = Optional(location), Type = Optional(type),
+            Rate = Optional(rate), Description = Optional(description)
+        };
+        await Run(async () =>
+        {
+            saved[job.Id] = await Store.Save(job);
+            editing = false;
+            ChangeView("Saved");
+            notice = "Listing saved as JSON.";
+        });
+    }
+
+    private static string? Optional(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private async Task Save(Job job, bool? applied = null) => await Run(async () =>
+    {
+        saved[job.Id] = await Store.Save(job, applied);
+        notice = applied switch { true => "Marked as applied.", false => "Application status cleared.", _ => "Listing saved as JSON." };
+    });
+
+    private async Task SaveResults(Job[] jobs) => await Run(async () =>
+    {
+        var count = 0;
+        foreach (var job in jobs.Where(job => !saved.ContainsKey(job.Id)))
+        {
+            saved[job.Id] = await Store.Save(job);
+            count++;
+        }
+        notice = $"{count} listings saved as JSON.";
+    });
+
+    private async Task LoadDetails(Job job) => await Run(async () =>
+    {
+        var details = await Sources.Enrich(job);
+        discovered[job.Id] = details;
+        if (saved.ContainsKey(job.Id)) saved[job.Id] = await Store.Save(details);
+        notice = details.Description is null ? "The original page did not expose a description." : "Listing details loaded.";
+    });
+
+    private async Task Run(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        notice = null;
+        try { await action(); }
+        catch (InvalidOperationException ex) { notice = ex.Message; }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            notice = "Could not fetch this listing. Open the original page or add the available fields manually.";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            notice = "Could not update the JSON file. Check the data folder and try again.";
+        }
+        finally { busy = false; }
+    }
+}
